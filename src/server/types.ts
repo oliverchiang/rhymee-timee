@@ -16,11 +16,15 @@ export interface Room {
   currentWord: string | null;
   roundNumber: number;
   totalRounds: number;
-  roundTimer: ReturnType<typeof setTimeout> | null;
-  roundEndTimer: ReturnType<typeof setTimeout> | null;
+  roundEndsAt: number | null;
+  roundEndedAt: number | null;
   roundWinner: string | null;
+  winnerNickname: string | null;
+  winningRhyme: string | null;
+  exampleAnswer: string | null;
   validRhymes: Set<string> | null;
   usedWords: Set<string>;
+  lastActivity: number;
 }
 
 export interface ClientPlayer {

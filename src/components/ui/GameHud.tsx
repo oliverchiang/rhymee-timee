@@ -2,12 +2,13 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useGameStore } from '@/lib/store';
-import { getSocket } from '@/lib/socket';
+import { submitGuess } from '@/lib/api';
 import Timer from './Timer';
 import { SEAT_COLORS } from '@/lib/constants';
 
 export default function GameHud() {
   const roomCode = useGameStore((s) => s.roomCode);
+  const playerId = useGameStore((s) => s.myPlayerId);
   const clueWord = useGameStore((s) => s.clueWord);
   const roundNumber = useGameStore((s) => s.roundNumber);
   const totalRounds = useGameStore((s) => s.totalRounds);
@@ -22,24 +23,19 @@ export default function GameHud() {
     setFeedback(null);
   }, [clueWord]);
 
-  useEffect(() => {
-    const socket = getSocket();
-    const handler = ({ valid, message }: { valid: boolean; message?: string }) => {
-      if (!valid && message) {
-        setFeedback(message);
-        setTimeout(() => setFeedback(null), 1500);
-      }
-    };
-    socket.on('guess_result', handler);
-    return () => { socket.off('guess_result', handler); };
-  }, []);
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!guess.trim() || !roomCode) return;
-    getSocket().emit('submit_guess', { roomCode, guess: guess.trim() });
+    if (!guess.trim() || !roomCode || !playerId) return;
+
+    const word = guess.trim();
     setGuess('');
     inputRef.current?.focus();
+
+    const result = await submitGuess(roomCode, playerId, word);
+    if (result && !result.valid) {
+      setFeedback('Not a valid rhyme!');
+      setTimeout(() => setFeedback(null), 1500);
+    }
   };
 
   const sortedPlayers = [...players].sort((a, b) => b.score - a.score);
@@ -106,7 +102,7 @@ export default function GameHud() {
       <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-auto">
         <div className="bg-black/60 backdrop-blur-md rounded-xl p-3 border border-white/10 min-w-[140px]">
           <p className="text-white/50 text-xs uppercase tracking-wide mb-2">Scores</p>
-          {sortedPlayers.map((p, i) => (
+          {sortedPlayers.map((p) => (
             <div key={p.id} className="flex items-center gap-2 py-1">
               <div
                 className="w-3 h-3 rounded-full"

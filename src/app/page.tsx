@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useGameStore } from '@/lib/store';
-import { useSocket } from '@/hooks/useSocket';
+import { usePolling } from '@/hooks/usePolling';
 import HomeForm from '@/components/ui/HomeForm';
 import Lobby from '@/components/ui/Lobby';
 import GameHud from '@/components/ui/GameHud';
@@ -14,7 +14,7 @@ const TableScene = dynamic(() => import('@/components/scene/TableScene'), {
 });
 
 export default function Home() {
-  useSocket();
+  usePolling();
   const gamePhase = useGameStore((s) => s.gamePhase);
 
   if (gamePhase === 'home') {

@@ -10,34 +10,18 @@ import {
   ROOM_CODE_LENGTH,
 } from '../lib/constants';
 
-type RoundEndCallback = (
-  roomCode: string,
-  winnerId: string | null,
-  winnerNickname: string | null,
-  winningRhyme: string | null,
-  scores: Score[],
-  exampleAnswer: string | null
-) => void;
+// Singleton that survives across API route invocations (same serverless instance)
+const globalForGame = globalThis as unknown as { __gameManager: GameManager };
 
-type NewRoundCallback = (
-  roomCode: string,
-  roundNumber: number,
-  clueWord: string,
-  endsAt: number
-) => void;
-
-type GameOverCallback = (
-  roomCode: string,
-  finalScores: Score[],
-  winnerId: string
-) => void;
+export function getGameManager(): GameManager {
+  if (!globalForGame.__gameManager) {
+    globalForGame.__gameManager = new GameManager();
+  }
+  return globalForGame.__gameManager;
+}
 
 export class GameManager {
-  private rooms = new Map<string, Room>();
-
-  onRoundEnd: RoundEndCallback = () => {};
-  onNewRound: NewRoundCallback = () => {};
-  onGameOver: GameOverCallback = () => {};
+  rooms = new Map<string, Room>();
 
   private generateCode(): string {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -50,10 +34,14 @@ export class GameManager {
     return code;
   }
 
-  createRoom(hostSocketId: string, nickname: string, difficulty: Difficulty = 'medium'): { code: string; player: Player } {
+  generatePlayerId(): string {
+    return Math.random().toString(36).substring(2) + Date.now().toString(36);
+  }
+
+  createRoom(playerId: string, nickname: string, difficulty: Difficulty = 'medium'): { code: string; player: Player } {
     const code = this.generateCode();
     const player: Player = {
-      id: hostSocketId,
+      id: playerId,
       nickname,
       seatIndex: 0,
       score: 0,
@@ -64,26 +52,27 @@ export class GameManager {
       code,
       state: 'lobby',
       difficulty,
-      players: new Map([[hostSocketId, player]]),
+      players: new Map([[playerId, player]]),
       currentWord: null,
       roundNumber: 0,
       totalRounds: TOTAL_ROUNDS,
-      roundTimer: null,
-      roundEndTimer: null,
+      roundEndsAt: null,
+      roundEndedAt: null,
       roundWinner: null,
+      winnerNickname: null,
+      winningRhyme: null,
+      exampleAnswer: null,
       validRhymes: null,
       usedWords: new Set(),
+      lastActivity: Date.now(),
     };
 
     this.rooms.set(code, room);
+    this.cleanupStaleRooms();
     return { code, player };
   }
 
-  joinRoom(
-    code: string,
-    socketId: string,
-    nickname: string
-  ): { room: Room; player: Player } | { error: string } {
+  joinRoom(code: string, playerId: string, nickname: string): { room: Room; player: Player } | { error: string } {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { error: 'Room not found' };
     if (room.state !== 'lobby') return { error: 'Game already in progress' };
@@ -94,38 +83,20 @@ export class GameManager {
     while (takenSeats.has(seatIndex)) seatIndex++;
 
     const player: Player = {
-      id: socketId,
+      id: playerId,
       nickname,
       seatIndex,
       score: 0,
       isHost: false,
     };
 
-    room.players.set(socketId, player);
+    room.players.set(playerId, player);
+    room.lastActivity = Date.now();
     return { room, player };
   }
 
   getRoom(code: string): Room | undefined {
     return this.rooms.get(code.toUpperCase());
-  }
-
-  rejoinRoom(
-    code: string,
-    oldSocketId: string,
-    newSocketId: string
-  ): Player | null {
-    const room = this.rooms.get(code.toUpperCase());
-    if (!room) return null;
-
-    const player = room.players.get(oldSocketId);
-    if (player) {
-      room.players.delete(oldSocketId);
-      player.id = newSocketId;
-      room.players.set(newSocketId, player);
-      return player;
-    }
-
-    return null;
   }
 
   getPlayersArray(room: Room): Player[] {
@@ -162,8 +133,7 @@ export class GameManager {
   private getExampleAnswer(room: Room): string | null {
     if (!room.validRhymes || room.validRhymes.size === 0) return null;
     const rhymes = [...room.validRhymes];
-    // Pick a short, common-looking one
-    const sorted = rhymes.filter(w => !w.includes(' ')).sort((a, b) => a.length - b.length);
+    const sorted = rhymes.filter((w) => !w.includes(' ')).sort((a, b) => a.length - b.length);
     return sorted[0] ?? rhymes[0];
   }
 
@@ -171,6 +141,10 @@ export class GameManager {
     room.roundNumber++;
     room.state = 'playing';
     room.roundWinner = null;
+    room.winnerNickname = null;
+    room.winningRhyme = null;
+    room.exampleAnswer = null;
+    room.roundEndedAt = null;
 
     const word = this.pickWord(room);
     room.currentWord = word;
@@ -188,115 +162,100 @@ export class GameManager {
       }
     }
 
-    const endsAt = Date.now() + ROUND_TIME_MS;
-    this.onNewRound(room.code, room.roundNumber, room.currentWord, endsAt);
-
-    room.roundTimer = setTimeout(() => {
-      this.handleRoundTimeout(room);
-    }, ROUND_TIME_MS);
+    room.roundEndsAt = Date.now() + ROUND_TIME_MS;
+    room.lastActivity = Date.now();
   }
 
-  async submitGuess(
-    code: string,
-    socketId: string,
-    guess: string
-  ): Promise<{ valid: boolean; winner?: Player } | null> {
+  // Called on every poll — lazily advances game state
+  async checkAndAdvance(room: Room): Promise<void> {
+    room.lastActivity = Date.now();
+
+    // Check if round timed out
+    if (room.state === 'playing' && room.roundEndsAt && Date.now() > room.roundEndsAt) {
+      room.state = 'round_end';
+      room.exampleAnswer = this.getExampleAnswer(room);
+      if (room.currentWord) clearCache(room.currentWord);
+      room.roundEndedAt = Date.now();
+    }
+
+    // Check if round_end delay has passed → advance
+    if (room.state === 'round_end' && room.roundEndedAt && Date.now() - room.roundEndedAt > ROUND_END_DELAY_MS) {
+      if (room.roundNumber >= room.totalRounds) {
+        room.state = 'game_over';
+      } else if (room.players.size >= MIN_PLAYERS_TO_START) {
+        await this.startNextRound(room);
+      } else {
+        room.state = 'game_over';
+      }
+    }
+  }
+
+  async submitGuess(code: string, playerId: string, guess: string): Promise<{ valid: boolean } | null> {
     const room = this.rooms.get(code);
-    if (!room || room.state !== 'playing' || !room.validRhymes || !room.currentWord)
-      return null;
+    if (!room || room.state !== 'playing' || !room.validRhymes || !room.currentWord) return null;
+
+    // Check if round already expired
+    if (room.roundEndsAt && Date.now() > room.roundEndsAt) return null;
 
     const valid = await isValidRhyme(guess, room.currentWord, room.validRhymes);
     if (!valid) return { valid: false };
 
+    // Re-check state after async
     if (room.state !== 'playing') return null;
 
-    const player = room.players.get(socketId);
+    const player = room.players.get(playerId);
     if (!player) return null;
 
-    if (room.roundTimer) clearTimeout(room.roundTimer);
     player.score++;
-    room.roundWinner = socketId;
-
-    this.handleRoundEnd(room, socketId, player.nickname, guess.trim().toLowerCase());
-    return { valid: true, winner: player };
-  }
-
-  private handleRoundTimeout(room: Room): void {
-    console.log(`[timeout] room=${room.code} state=${room.state} round=${room.roundNumber}`);
-    if (room.state !== 'playing') {
-      console.log('[timeout] skipping — room not in playing state');
-      return;
-    }
-    this.handleRoundEnd(room, null, null, null);
-  }
-
-  private handleRoundEnd(
-    room: Room,
-    winnerId: string | null,
-    winnerNickname: string | null,
-    winningRhyme: string | null
-  ): void {
+    room.roundWinner = playerId;
+    room.winnerNickname = player.nickname;
+    room.winningRhyme = guess.trim().toLowerCase();
     room.state = 'round_end';
-
-    // Get example answer before clearing cache
-    const exampleAnswer = winnerId ? null : this.getExampleAnswer(room);
-
     if (room.currentWord) clearCache(room.currentWord);
+    room.roundEndedAt = Date.now();
+    room.lastActivity = Date.now();
 
-    const scores = this.getScores(room);
-    this.onRoundEnd(room.code, winnerId, winnerNickname, winningRhyme, scores, exampleAnswer);
-
-    console.log(`[roundEnd] room=${room.code} round=${room.roundNumber}/${room.totalRounds} players=${room.players.size} winner=${winnerId}`);
-    room.roundEndTimer = setTimeout(() => {
-      console.log(`[nextRound] room=${room.code} round=${room.roundNumber}/${room.totalRounds} players=${room.players.size}`);
-      if (room.roundNumber >= room.totalRounds) {
-        this.handleGameOver(room);
-      } else if (room.players.size >= MIN_PLAYERS_TO_START) {
-        this.startNextRound(room);
-      } else {
-        this.handleGameOver(room);
-      }
-    }, ROUND_END_DELAY_MS);
+    return { valid: true };
   }
 
-  private handleGameOver(room: Room): void {
-    room.state = 'game_over';
-    const scores = this.getScores(room);
-    const winnerId = scores[0]?.id ?? '';
-    this.onGameOver(room.code, scores, winnerId);
+  getClientState(room: Room, playerId: string) {
+    return {
+      phase: room.state,
+      difficulty: room.difficulty,
+      players: this.getPlayersArray(room),
+      roundNumber: room.roundNumber,
+      totalRounds: room.totalRounds,
+      clueWord: room.currentWord,
+      roundEndsAt: room.roundEndsAt,
+      roundWinnerId: room.roundWinner,
+      roundWinnerNickname: room.winnerNickname,
+      winningRhyme: room.winningRhyme,
+      exampleAnswer: room.exampleAnswer,
+      scores: this.getScores(room),
+    };
   }
 
-  removePlayer(socketId: string): { room: Room; wasHost: boolean; newHost?: Player } | null {
-    for (const room of this.rooms.values()) {
-      const player = room.players.get(socketId);
-      if (!player) continue;
+  removePlayer(code: string, playerId: string): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
 
-      const wasHost = player.isHost;
-      room.players.delete(socketId);
+    const player = room.players.get(playerId);
+    if (!player) return false;
 
-      if (room.players.size === 0) {
-        if (room.roundTimer) clearTimeout(room.roundTimer);
-        if (room.roundEndTimer) clearTimeout(room.roundEndTimer);
-        this.rooms.delete(room.code);
-        return null;
-      }
+    const wasHost = player.isHost;
+    room.players.delete(playerId);
 
-      let newHost: Player | undefined;
-      if (wasHost) {
-        const first = [...room.players.values()][0];
-        first.isHost = true;
-        newHost = first;
-      }
-
-      if (room.state === 'playing' && room.players.size < MIN_PLAYERS_TO_START) {
-        if (room.roundTimer) clearTimeout(room.roundTimer);
-        if (room.roundEndTimer) clearTimeout(room.roundEndTimer);
-        this.handleGameOver(room);
-      }
-
-      return { room, wasHost, newHost };
+    if (room.players.size === 0) {
+      this.rooms.delete(room.code);
+      return true;
     }
-    return null;
+
+    if (wasHost) {
+      const first = [...room.players.values()][0];
+      first.isHost = true;
+    }
+
+    return true;
   }
 
   resetToLobby(code: string): boolean {
@@ -307,12 +266,25 @@ export class GameManager {
     room.currentWord = null;
     room.roundNumber = 0;
     room.roundWinner = null;
+    room.winnerNickname = null;
+    room.winningRhyme = null;
+    room.exampleAnswer = null;
     room.validRhymes = null;
+    room.roundEndsAt = null;
+    room.roundEndedAt = null;
     room.usedWords.clear();
-    if (room.roundTimer) clearTimeout(room.roundTimer);
-    if (room.roundEndTimer) clearTimeout(room.roundEndTimer);
     for (const p of room.players.values()) p.score = 0;
 
     return true;
+  }
+
+  // Remove rooms inactive for more than 30 minutes
+  private cleanupStaleRooms(): void {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [code, room] of this.rooms) {
+      if (room.lastActivity < cutoff) {
+        this.rooms.delete(code);
+      }
+    }
   }
 }

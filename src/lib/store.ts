@@ -25,21 +25,27 @@ interface GameStore {
   exampleAnswer: string | null;
   scores: Score[];
 
-  setConnection: (roomCode: string, myPlayerId: string, nickname: string) => void;
-  setPlayers: (players: ClientPlayer[]) => void;
-  setGamePhase: (phase: GamePhase) => void;
-  gameStarted: (totalRounds: number) => void;
-  newRound: (roundNumber: number, clueWord: string, endsAt: number) => void;
-  roundEnd: (
-    winnerId: string | null,
-    winnerNickname: string | null,
-    winningRhyme: string | null,
-    scores: Score[],
-    exampleAnswer: string | null
-  ) => void;
-  gameOver: (finalScores: Score[], winnerId: string) => void;
-  backToLobby: (players: ClientPlayer[]) => void;
+  guessError: string | null;
+
+  setRoom: (roomCode: string, playerId: string, nickname: string, difficulty: Difficulty, players: ClientPlayer[]) => void;
+  updateFromServer: (data: ServerState) => void;
+  setGuessError: (msg: string | null) => void;
   reset: () => void;
+}
+
+export interface ServerState {
+  phase: string;
+  difficulty: string;
+  players: ClientPlayer[];
+  roundNumber: number;
+  totalRounds: number;
+  clueWord: string | null;
+  roundEndsAt: number | null;
+  roundWinnerId: string | null;
+  roundWinnerNickname: string | null;
+  winningRhyme: string | null;
+  exampleAnswer: string | null;
+  scores: Score[];
 }
 
 const initialState = {
@@ -58,59 +64,32 @@ const initialState = {
   winningRhyme: null,
   exampleAnswer: null,
   scores: [],
+  guessError: null,
 };
 
 export const useGameStore = create<GameStore>((set) => ({
   ...initialState,
 
-  setConnection: (roomCode, myPlayerId, nickname) =>
-    set({ roomCode, myPlayerId, nickname, gamePhase: 'lobby' }),
+  setRoom: (roomCode, playerId, nickname, difficulty, players) =>
+    set({ roomCode, myPlayerId: playerId, nickname, difficulty, players, gamePhase: 'lobby' }),
 
-  setPlayers: (players) => set({ players }),
-
-  setGamePhase: (phase) => set({ gamePhase: phase }),
-
-  gameStarted: (totalRounds) => set({ totalRounds, gamePhase: 'playing' }),
-
-  newRound: (roundNumber, clueWord, endsAt) =>
+  updateFromServer: (data: ServerState) =>
     set({
-      roundNumber,
-      clueWord,
-      roundEndsAt: endsAt,
-      gamePhase: 'playing',
-      roundWinnerId: null,
-      roundWinnerNickname: null,
-      winningRhyme: null,
-      exampleAnswer: null,
+      gamePhase: data.phase as GamePhase,
+      difficulty: data.difficulty as Difficulty,
+      players: data.players,
+      roundNumber: data.roundNumber,
+      totalRounds: data.totalRounds,
+      clueWord: data.clueWord,
+      roundEndsAt: data.roundEndsAt,
+      roundWinnerId: data.roundWinnerId,
+      roundWinnerNickname: data.roundWinnerNickname,
+      winningRhyme: data.winningRhyme,
+      exampleAnswer: data.exampleAnswer,
+      scores: data.scores,
     }),
 
-  roundEnd: (winnerId, winnerNickname, winningRhyme, scores, exampleAnswer) =>
-    set({
-      gamePhase: 'round_end',
-      roundWinnerId: winnerId,
-      roundWinnerNickname: winnerNickname,
-      winningRhyme: winningRhyme,
-      exampleAnswer,
-      scores,
-    }),
-
-  gameOver: (finalScores, winnerId) =>
-    set({
-      gamePhase: 'game_over',
-      scores: finalScores,
-      roundWinnerId: winnerId,
-    }),
-
-  backToLobby: (players) =>
-    set({
-      ...initialState,
-      roomCode: useGameStore.getState().roomCode,
-      myPlayerId: useGameStore.getState().myPlayerId,
-      nickname: useGameStore.getState().nickname,
-      difficulty: useGameStore.getState().difficulty,
-      players,
-      gamePhase: 'lobby',
-    }),
+  setGuessError: (msg) => set({ guessError: msg }),
 
   reset: () => set(initialState),
 }));

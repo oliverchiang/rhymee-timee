@@ -2,21 +2,22 @@
 
 import { useGameStore } from '@/lib/store';
 import { useIsHost } from '@/hooks/useGameState';
-import { getSocket } from '@/lib/socket';
+import { startGame } from '@/lib/api';
 import { SEAT_COLORS, MIN_PLAYERS_TO_START } from '@/lib/constants';
 
 const DIFFICULTY_LABELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' } as const;
 
 export default function Lobby() {
   const roomCode = useGameStore((s) => s.roomCode);
+  const playerId = useGameStore((s) => s.myPlayerId);
   const players = useGameStore((s) => s.players);
   const difficulty = useGameStore((s) => s.difficulty);
   const isHost = useIsHost();
   const canStart = players.length >= MIN_PLAYERS_TO_START;
 
-  const handleStart = () => {
-    if (!roomCode) return;
-    getSocket().emit('start_game', { roomCode });
+  const handleStart = async () => {
+    if (!roomCode || !playerId) return;
+    await startGame(roomCode, playerId);
   };
 
   return (

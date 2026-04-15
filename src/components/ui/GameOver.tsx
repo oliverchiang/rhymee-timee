@@ -2,7 +2,7 @@
 
 import { useGameStore } from '@/lib/store';
 import { useIsHost } from '@/hooks/useGameState';
-import { getSocket } from '@/lib/socket';
+import { playAgain } from '@/lib/api';
 import { SEAT_COLORS } from '@/lib/constants';
 
 export default function GameOver() {
@@ -12,9 +12,9 @@ export default function GameOver() {
   const myPlayerId = useGameStore((s) => s.myPlayerId);
   const isHost = useIsHost();
 
-  const handlePlayAgain = () => {
-    if (!roomCode) return;
-    getSocket().emit('play_again', { roomCode });
+  const handlePlayAgain = async () => {
+    if (!roomCode || !myPlayerId) return;
+    await playAgain(roomCode, myPlayerId);
   };
 
   const getPlayerSeat = (id: string) =>

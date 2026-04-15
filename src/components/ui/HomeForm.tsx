@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { getSocket } from '@/lib/socket';
+import { useGameStore } from '@/lib/store';
+import { createRoom, joinRoom } from '@/lib/api';
 import { NICKNAME_MIN, NICKNAME_MAX, ROOM_CODE_LENGTH } from '@/lib/constants';
 import type { Difficulty } from '@/lib/words';
 
@@ -15,32 +16,37 @@ export default function HomeForm() {
   const [nickname, setNickname] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
+  const setRoom = useGameStore((s) => s.setRoom);
   const validNickname = nickname.trim().length >= NICKNAME_MIN && nickname.trim().length <= NICKNAME_MAX;
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     if (!validNickname) return;
-    const s = getSocket();
-    if (!s.connected) {
-      s.connect();
-      s.once('connect', () => {
-        s.emit('create_room', { nickname: nickname.trim(), difficulty });
-      });
-    } else {
-      s.emit('create_room', { nickname: nickname.trim(), difficulty });
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await createRoom(nickname.trim(), difficulty);
+      setRoom(data.roomCode, data.playerId, nickname.trim(), data.difficulty, data.players);
+    } catch (e: any) {
+      setError(e.message || 'Failed to create room');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleJoin = () => {
+  const handleJoin = async () => {
     if (!validNickname || joinCode.trim().length !== ROOM_CODE_LENGTH) return;
-    const s = getSocket();
-    if (!s.connected) {
-      s.connect();
-      s.once('connect', () => {
-        s.emit('join_room', { roomCode: joinCode.trim().toUpperCase(), nickname: nickname.trim() });
-      });
-    } else {
-      s.emit('join_room', { roomCode: joinCode.trim().toUpperCase(), nickname: nickname.trim() });
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await joinRoom(joinCode.trim().toUpperCase(), nickname.trim());
+      setRoom(data.roomCode, data.playerId, nickname.trim(), data.difficulty, data.players);
+    } catch (e: any) {
+      setError(e.message || 'Failed to join room');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -53,6 +59,12 @@ export default function HomeForm() {
         <p className="text-center text-violet-300 mb-8 text-sm">
           Race to rhyme. First to answer wins!
         </p>
+
+        {error && (
+          <div className="mb-4 p-3 bg-red-500/20 border border-red-500/30 rounded-lg text-red-300 text-sm text-center">
+            {error}
+          </div>
+        )}
 
         <div className="space-y-4">
           <div>
@@ -96,10 +108,10 @@ export default function HomeForm() {
 
           <button
             onClick={handleCreate}
-            disabled={!validNickname}
+            disabled={!validNickname || loading}
             className="w-full py-3 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors text-lg"
           >
-            Create Game
+            {loading ? 'Creating...' : 'Create Game'}
           </button>
 
           <div className="flex items-center gap-3">
@@ -119,7 +131,7 @@ export default function HomeForm() {
             />
             <button
               onClick={handleJoin}
-              disabled={!validNickname || joinCode.trim().length !== ROOM_CODE_LENGTH}
+              disabled={!validNickname || joinCode.trim().length !== ROOM_CODE_LENGTH || loading}
               className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors"
             >
               Join
