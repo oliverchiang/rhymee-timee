@@ -219,6 +219,9 @@ export class GameManager {
   }
 
   getClientState(room: Room, playerId: string) {
+    // Send remaining ms instead of absolute timestamp to avoid clock skew
+    const remainingMs = room.roundEndsAt ? Math.max(0, room.roundEndsAt - Date.now()) : null;
+
     return {
       phase: room.state,
       difficulty: room.difficulty,
@@ -226,7 +229,7 @@ export class GameManager {
       roundNumber: room.roundNumber,
       totalRounds: room.totalRounds,
       clueWord: room.currentWord,
-      roundEndsAt: room.roundEndsAt,
+      remainingMs,
       roundWinnerId: room.roundWinner,
       roundWinnerNickname: room.winnerNickname,
       winningRhyme: room.winningRhyme,

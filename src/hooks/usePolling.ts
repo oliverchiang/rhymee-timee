@@ -9,11 +9,11 @@ const POLL_INTERVAL = 500;
 export function usePolling() {
   const roomCode = useGameStore((s) => s.roomCode);
   const playerId = useGameStore((s) => s.myPlayerId);
-  const gamePhase = useGameStore((s) => s.gamePhase);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollingRef = useRef(false);
 
   useEffect(() => {
-    if (!roomCode || !playerId || gamePhase === 'home') {
+    if (!roomCode || !playerId) {
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
@@ -22,11 +22,16 @@ export function usePolling() {
     }
 
     const poll = async () => {
+      // Prevent overlapping polls
+      if (pollingRef.current) return;
+      pollingRef.current = true;
       try {
         const data = await pollState(roomCode, playerId);
         useGameStore.getState().updateFromServer(data);
       } catch {
         // Silently ignore network errors during polling
+      } finally {
+        pollingRef.current = false;
       }
     };
 
@@ -39,5 +44,5 @@ export function usePolling() {
         intervalRef.current = null;
       }
     };
-  }, [roomCode, playerId, gamePhase]);
+  }, [roomCode, playerId]);
 }

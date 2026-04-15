@@ -27,6 +27,9 @@ interface GameStore {
 
   guessError: string | null;
 
+  // Track which round we've set a local timer for
+  _lastTimerRound: number;
+
   setRoom: (roomCode: string, playerId: string, nickname: string, difficulty: Difficulty, players: ClientPlayer[]) => void;
   updateFromServer: (data: ServerState) => void;
   setGuessError: (msg: string | null) => void;
@@ -40,7 +43,7 @@ export interface ServerState {
   roundNumber: number;
   totalRounds: number;
   clueWord: string | null;
-  roundEndsAt: number | null;
+  remainingMs: number | null;
   roundWinnerId: string | null;
   roundWinnerNickname: string | null;
   winningRhyme: string | null;
@@ -65,15 +68,25 @@ const initialState = {
   exampleAnswer: null,
   scores: [],
   guessError: null,
+  _lastTimerRound: 0,
 };
 
-export const useGameStore = create<GameStore>((set) => ({
+export const useGameStore = create<GameStore>((set, get) => ({
   ...initialState,
 
   setRoom: (roomCode, playerId, nickname, difficulty, players) =>
     set({ roomCode, myPlayerId: playerId, nickname, difficulty, players, gamePhase: 'lobby' }),
 
-  updateFromServer: (data: ServerState) =>
+  updateFromServer: (data: ServerState) => {
+    const state = get();
+
+    // Only update the local timer deadline when we enter a new round
+    // This prevents the timer from jittering on every poll
+    let roundEndsAt = state.roundEndsAt;
+    if (data.phase === 'playing' && data.roundNumber !== state._lastTimerRound && data.remainingMs !== null) {
+      roundEndsAt = Date.now() + data.remainingMs;
+    }
+
     set({
       gamePhase: data.phase as GamePhase,
       difficulty: data.difficulty as Difficulty,
@@ -81,13 +94,15 @@ export const useGameStore = create<GameStore>((set) => ({
       roundNumber: data.roundNumber,
       totalRounds: data.totalRounds,
       clueWord: data.clueWord,
-      roundEndsAt: data.roundEndsAt,
+      roundEndsAt,
+      _lastTimerRound: data.phase === 'playing' ? data.roundNumber : state._lastTimerRound,
       roundWinnerId: data.roundWinnerId,
       roundWinnerNickname: data.roundWinnerNickname,
       winningRhyme: data.winningRhyme,
       exampleAnswer: data.exampleAnswer,
       scores: data.scores,
-    }),
+    });
+  },
 
   setGuessError: (msg) => set({ guessError: msg }),
 
