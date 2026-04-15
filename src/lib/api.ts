@@ -1,50 +1,36 @@
 'use client';
 
-export async function createRoom(nickname: string, difficulty: string) {
-  const res = await fetch('/api/room/create', {
+async function gameApi(body: Record<string, unknown>) {
+  const res = await fetch('/api/game', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nickname, difficulty }),
+    body: JSON.stringify(body),
   });
-  return res.json();
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+export async function createRoom(nickname: string, difficulty: string) {
+  return gameApi({ action: 'create_room', nickname, difficulty });
 }
 
 export async function joinRoom(roomCode: string, nickname: string) {
-  const res = await fetch('/api/room/join', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ roomCode, nickname }),
-  });
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.error || 'Failed to join');
-  }
-  return res.json();
+  return gameApi({ action: 'join_room', roomCode, nickname });
 }
 
 export async function startGame(roomCode: string, playerId: string) {
-  const res = await fetch('/api/game/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ roomCode, playerId }),
-  });
-  return res.json();
+  return gameApi({ action: 'start_game', roomCode, playerId });
 }
 
 export async function submitGuess(roomCode: string, playerId: string, guess: string) {
-  const res = await fetch('/api/game/guess', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ roomCode, playerId, guess }),
-  });
-  return res.json();
+  return gameApi({ action: 'submit_guess', roomCode, playerId, guess });
 }
 
 export async function playAgain(roomCode: string, playerId: string) {
-  const res = await fetch('/api/game/play-again', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ roomCode, playerId }),
-  });
-  return res.json();
+  return gameApi({ action: 'play_again', roomCode, playerId });
+}
+
+export async function pollState(roomCode: string, playerId: string) {
+  return gameApi({ action: 'poll', roomCode, playerId });
 }

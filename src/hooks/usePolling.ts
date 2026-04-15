@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useGameStore } from '@/lib/store';
+import { pollState } from '@/lib/api';
 
 const POLL_INTERVAL = 500;
 
@@ -22,16 +23,13 @@ export function usePolling() {
 
     const poll = async () => {
       try {
-        const res = await fetch(`/api/game/state?roomCode=${roomCode}&playerId=${playerId}`);
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await pollState(roomCode, playerId);
         useGameStore.getState().updateFromServer(data);
       } catch {
         // Silently ignore network errors during polling
       }
     };
 
-    // Poll immediately, then on interval
     poll();
     intervalRef.current = setInterval(poll, POLL_INTERVAL);
 
